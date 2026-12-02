@@ -7,7 +7,7 @@ For linux:
 ```
 ### Dependency install
 ```bash
-    pip install -r requirements.txt
+    pip install --force-reinstall -r requirements.txt
 ```
 
 ### Run

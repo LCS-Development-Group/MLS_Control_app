@@ -10,18 +10,15 @@ class EStopWidget(tk.Frame):
     def __init__(
         self,
         parent,
-        on_estop: Callable[[], None] | None = None,
-        on_eestop: Callable[[], None] | None = None,
-        on_reset: Callable[[], None] | None = None,
-        on_state_change: Callable[[str], None] | None = None,
+        on_estop: Callable[[], None],
+        on_eestop: Callable[[], None],
+        on_reset: Callable[[], None],
     ):
         super().__init__(parent, bg=COLORS["card"])
 
         self.on_estop = on_estop
         self.on_eestop = on_eestop
         self.on_reset = on_reset
-        self.on_state_change = on_state_change
-        self._tripped = False
 
         self.columnconfigure(0, weight=1)
         self.columnconfigure(1, weight=1)
@@ -40,7 +37,7 @@ class EStopWidget(tk.Frame):
             highlightthickness=1,
             highlightbackground="#D32F2F",
             cursor="hand2",
-            command=self._trigger_estop,
+            command=lambda: self._dispatch("ESTOP", self.on_estop),
         )
         self.btn_estop.grid(row=0, column=0, columnspan=2, sticky="ew", ipady=10, pady=(0, 8))
         Tooltip(self.btn_estop, "Freeze step pulses immediately.\nKeeps motor holding torque engaged.")
@@ -60,7 +57,7 @@ class EStopWidget(tk.Frame):
             highlightthickness=1,
             highlightbackground=COLORS["card_border"],
             state="disabled",
-            command=self._trigger_reset,
+            command=lambda: self._dispatch("RESET", self.on_reset),
         )
         self.btn_reset.grid(row=1, column=0, sticky="nsew", padx=(0, 6), ipady=4)
         Tooltip(self.btn_reset, "Clear ESTOP / POWER OFF fault state\nand return controller to PARKED.")
@@ -88,11 +85,11 @@ class EStopWidget(tk.Frame):
             bd=0,
             highlightthickness=0,
             cursor="hand2",
-            command=self._trigger_eestop,
+            command=lambda: self._dispatch("POWER OFF", self.on_eestop),
         )
         self._btn_window = self._hazard_frame.create_window(4, 4, window=self.btn_eestop, anchor="nw")
         self._hazard_frame.bind("<Configure>", self._draw_hazard_border)
-        Tooltip(self.btn_eestop, "Cut stepper driver power immediately.\nStage returns to 0 mm under spring force.\nUse only in emergencies.")
+        Tooltip(self.btn_eestop, "Cut stepper driver power immediately.\nStage returns to 0 mm under spring force.")
 
     def _draw_hazard_border(self, event=None):
         c = self._hazard_frame
@@ -122,47 +119,17 @@ class EStopWidget(tk.Frame):
         c.itemconfigure(self._btn_window, width=inner_w, height=inner_h)
 
     def set_reset_enabled(self, enabled: bool):
-        self._tripped = enabled
         self.btn_reset.configure(
             state="normal" if enabled else "disabled",
             bg="#2B3A2E" if enabled else COLORS["surface"],
             highlightbackground="#4CAF50" if enabled else COLORS["card_border"],
         )
 
-    def _dispatch(self, label: str, fn: Callable[[], None] | None, post_ui: Callable[[], None]):
-        if fn is None:
-            post_ui()
-            return
-
+    def _dispatch(self, label: str, fn: Callable[[], None]):
         def worker():
             try:
                 fn()
-                self.after(0, post_ui)
             except Exception as exc:
                 self.after(0, lambda err=exc: messagebox.showerror(f"{label} Error", str(err), parent=self))
 
         threading.Thread(target=worker, daemon=True).start()
-
-    def _trigger_estop(self):
-        def done():
-            self.set_reset_enabled(True)
-            if self.on_state_change:
-                self.on_state_change("ESTOP")
-
-        self._dispatch("ESTOP", self.on_estop, done)
-
-    def _trigger_eestop(self):
-        def done():
-            self.set_reset_enabled(True)
-            if self.on_state_change:
-                self.on_state_change("EESTOP")
-
-        self._dispatch("POWER OFF", self.on_eestop, done)
-
-    def _trigger_reset(self):
-        def done():
-            self.set_reset_enabled(False)
-            if self.on_state_change:
-                self.on_state_change("PARKED")
-
-        self._dispatch("RESET", self.on_reset, done)

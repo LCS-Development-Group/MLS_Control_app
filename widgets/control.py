@@ -231,17 +231,8 @@ class ControlWidget(tk.Frame):
         else:
             self._style_btn(self.btn_osc, "START OSC", False)
 
-    def _dispatch(
-        self,
-        label: str,
-        fn: Callable[[], str | None] | None,
-        fallback_state: str,
-    ):
-        if self._busy:
-            return
-
-        if fn is None:
-            self.set_state(fallback_state)
+    def _dispatch(self, label: str, fn: Callable[[], None] | None):
+        if self._busy or fn is None:
             return
 
         self._busy = True
@@ -249,37 +240,31 @@ class ControlWidget(tk.Frame):
 
         def worker():
             try:
-                returned_state = fn()
-                next_state = returned_state if isinstance(returned_state, str) else fallback_state
-                self.after(0, lambda: self._on_cmd_success(next_state))
+                fn()
+                self.after(0, self._on_cmd_success)
             except Exception as exc:
                 self.after(0, lambda err=exc: self._on_cmd_error(label, err))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_cmd_success(self, next_state: str):
-        self._busy = False
-        self.set_state(next_state)
-
-    def _on_cmd_error(self, label: str, err: Exception):
+    def _on_cmd_success(self):
         self._busy = False
         self._refresh_buttons()
-        messagebox.showerror(f"{label} Error", str(err), parent=self)
 
     def _handle_procedure_click(self):
         if self._state == "PARKED":
-            self._dispatch("Start Procedure", self.on_start_procedure, "OSCILATING")
+            self._dispatch("Start Procedure", self.on_start_procedure)
         elif self._state in ("IDLE", "OSCILATING", "OSC_START"):
-            self._dispatch("Stop Procedure", self.on_stop_procedure, "PARKED")
+            self._dispatch("Stop Procedure", self.on_stop_procedure)
 
     def _handle_stage_click(self):
         if self._state == "PARKED":
-            self._dispatch("Pick Up", self.on_pick_up, "IDLE")
+            self._dispatch("Pick Up", self.on_pick_up)
         elif self._state == "IDLE":
-            self._dispatch("Park", self.on_park, "PARKED")
+            self._dispatch("Park", self.on_park)
 
     def _handle_osc_click(self):
         if self._state == "IDLE":
-            self._dispatch("Start Oscillation", self.on_start_osc, "OSCILATING")
+            self._dispatch("Start Oscillation", self.on_start_osc)
         elif self._state in ("OSCILATING", "OSC_START"):
-            self._dispatch("Stop Oscillation", self.on_stop_osc, "IDLE")
+            self._dispatch("Stop Oscillation", self.on_stop_osc)

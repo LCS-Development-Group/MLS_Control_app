@@ -1,5 +1,4 @@
 import tkinter as tk
-import time
 from theme import COLORS, FONTS
 from widgets import (
     FloatParamWidget,
@@ -10,99 +9,9 @@ from widgets import (
     ControlWidget,
 )
 
-
-class MockMLS:
-    def __init__(self):
-        self._freq = 2.50
-        self._amp = 10.0
-        self._center = 12.50
-        self._low_margin = 2.0
-        self._up_margin = 2.0
-        self._screw_pos = 0.0
-        self._connected_port: str | None = None
-        self._state = "PARKED"
-
-    # --- Connection ---
-    def list_ports(self) -> list[str]:
-        print("[MOCK] Scanning ports...")
-        time.sleep(0.1)
-        return ["COM3", "COM4", "/dev/ttyACM0"]
-
-    def connect(self, port: str) -> None:
-        print(f"[TX] Connecting to {port}...")
-        time.sleep(0.15)
-        self._connected_port = port
-        print(f"[RX] Connected to {port}")
-
-    def disconnect(self) -> None:
-        print(f"[TX] Disconnecting from {self._connected_port}...")
-        time.sleep(0.1)
-        self._connected_port = None
-        print("[RX] Disconnected")
-
-    # --- Motion Control ---
-    def start_procedure(self) -> str:
-        print("[TX] CMD START_PROCEDURE (0xCAB6)")
-        time.sleep(0.15)
-        self._state = "OSCILATING"
-        return self._state
-
-    def stop_procedure(self) -> str:
-        print("[TX] CMD STOP_PROCEDURE (0xCAB7)")
-        time.sleep(0.15)
-        self._state = "PARKED"
-        return self._state
-
-    def pick_up(self) -> str:
-        print("[TX] CMD PICK_UP (0xCAB4) -> calibrating & moving to center")
-        time.sleep(0.2)
-        self._state = "IDLE"
-        return self._state
-
-    def park(self) -> str:
-        print("[TX] CMD PUT_DOWN (0xCAB5)")
-        time.sleep(0.15)
-        self._state = "PARKED"
-        return self._state
-
-    def start_osc(self) -> str:
-        print("[TX] CMD START_OSC (0xCAB2)")
-        time.sleep(0.1)
-        self._state = "OSCILATING"
-        return self._state
-
-    def stop_osc(self) -> str:
-        print("[TX] CMD STOP_OSC (0xCAB3)")
-        time.sleep(0.1)
-        self._state = "IDLE"
-        return self._state
-
-    # --- Parameters ---
-    def set_frequency(self, freq: float) -> float:
-        print(f"[TX] set_frequency({freq})")
-        time.sleep(0.15)
-        if freq < 0.0 or freq > 100.0:
-            raise ValueError(f"Out of bounds (0..100), kept {self._freq}")
-        self._freq = freq
-        print(f"[RX] confirmed freq={self._freq}")
-        return self._freq
-
-    def get_frequency(self) -> float:
-        return self._freq
-
-    # --- Emergency Commands ---
-    def estop(self) -> None:
-        print("[TX] CMD ESTOP (0xCAB0)")
-        self._state = "ESTOP"
-
-    def eestop(self) -> None:
-        print("[TX] CMD EESTOP (0xCAB1)")
-        self._state = "EESTOP"
-
-    def reset(self) -> None:
-        print("[TX] CMD RESET (0xCAB8)")
-        self._state = "PARKED"
-
+from mls import MLS_interface
+UNKNOWN_FLOAT=float("nan")
+UNKNOWN_STATE="N/A"
 
 class App:
     def __init__(self):
@@ -111,8 +20,9 @@ class App:
         self.root.configure(bg=COLORS["bg"])
         self.root.resizable(False, False)
 
-        self._interface = MockMLS()
+        self._interface = MLS_interface(timeout=1.0)
         self._build_ui()
+        self._bind_unpromted_callbacks()
 
     def _make_card_section(
         self, parent, title: str, row: int, col: int, padx=(0, 0), pady=(0, 0)
@@ -136,7 +46,27 @@ class App:
         card.pack(fill="both", expand=True)
         return card
 
-    # --- Row 0 ---
+    def _reset_to_unknown(self):
+        self._control_widget.set_state(UNKNOWN_STATE)
+        self._estop_widget.set_reset_enabled(False)
+        for widget in (
+            self._frequency_param_widget,
+            self._amplitude_param_widget,
+            self._center_param_widget,
+            self._low_lim_param_widget,
+            self._up_lim_param_widget,
+            self._screw_pos_widget,
+        ):
+            widget.set_value(UNKNOWN_FLOAT)
+
+    def _bind_unpromted_callbacks(self):
+        self._interface.register_unprompted_status_cb(
+            lambda st: self.root.after(0, lambda: self._handle_status_update(st))
+        )
+        self._interface.register_unprompted_screw_cb(
+            lambda pos: self.root.after(0, lambda: self._screw_pos_widget.set_value(pos))
+        )
+
     def _build_connection_container(self, parent, row: int, col: int):
         card = self._make_card_section(parent, "Connection", row=row, col=col, padx=(0, 14))
         self._connection_widget = ConnectionWidget(
@@ -157,7 +87,7 @@ class App:
             on_park=self._interface.park,
             on_start_osc=self._interface.start_osc,
             on_stop_osc=self._interface.stop_osc,
-            initial_state="PARKED",
+            initial_state=UNKNOWN_STATE,
         )
         self._control_widget.pack(fill="both", expand=True)
 
@@ -168,7 +98,6 @@ class App:
             on_estop=self._interface.estop,
             on_eestop=self._interface.eestop,
             on_reset=self._interface.reset,
-            on_state_change=lambda st: self._control_widget.set_state(st),
         )
         self._estop_widget.pack(fill="both", expand=True)
 
@@ -186,7 +115,7 @@ class App:
             decimals=2,
             setter=self._interface.set_frequency,
             getter=self._interface.get_frequency,
-            initial_value=self._interface.get_frequency(),
+            initial_value=UNKNOWN_FLOAT,
         )
         self._frequency_param_widget.pack(fill="x", pady=(0, 12))
 
@@ -197,7 +126,7 @@ class App:
             step=0.5,
             decimals=2,
             on_change=lambda v: self._diagram.update_values(amplitude_pp=v),
-            initial_value=10.0,
+            initial_value=UNKNOWN_FLOAT,
         )
         self._amplitude_param_widget.pack(fill="x", pady=(0, 12))
 
@@ -208,7 +137,7 @@ class App:
             step=0.25,
             decimals=2,
             on_change=lambda v: self._diagram.update_values(center=v),
-            initial_value=12.50,
+            initial_value=UNKNOWN_FLOAT,
         )
         self._center_param_widget.pack(fill="x")
 
@@ -240,7 +169,7 @@ class App:
             decimals=2,
             getter=None,
             on_change=lambda v: self._diagram.update_values(screw_pos=v),
-            initial_value=0.0,
+            initial_value=UNKNOWN_FLOAT,
         )
         self._screw_pos_widget.pack(fill="x", pady=(0, 12))
 
@@ -251,7 +180,7 @@ class App:
             step=0.25,
             decimals=2,
             on_change=lambda v: self._diagram.update_values(lower_margin=v),
-            initial_value=2.0,
+            initial_value=UNKNOWN_FLOAT,
         )
         self._low_lim_param_widget.pack(fill="x", pady=(0, 12))
 
@@ -262,7 +191,7 @@ class App:
             step=0.25,
             decimals=2,
             on_change=lambda v: self._diagram.update_values(upper_margin=v),
-            initial_value=2.0,
+            initial_value=UNKNOWN_FLOAT,
         )
         self._up_lim_param_widget.pack(fill="x")
 
